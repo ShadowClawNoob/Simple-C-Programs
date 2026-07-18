@@ -1,0 +1,151 @@
+#include <iostream>
+
+#define OLC_PGE_APPLICATION
+#include "olcPixelGameEngine.h"
+
+struct vec2D {
+	float x{}, y{};
+};
+
+struct vec3D {
+	float x{}, y{}, z{};
+};
+
+struct triangle {
+	vec3D v0, v1, v2;
+	olc::Pixel color{};
+};
+
+struct mesh {
+	std::vector<triangle> tris{};
+};
+
+class olcEngine : public olc::PixelGameEngine
+{
+private:
+
+	float nearClippingPlane{ 0 };
+
+	
+	float l{ -1 }, r{ 1 }, t{ 1 }, b{ -1 };
+
+	vec3D pCamera{};
+
+	std::vector<float> zBuffer{};
+
+	float edgeFunction(const vec2D &a, const vec2D &b, const vec2D &c) {
+		return (c.x - a.x) * (b.y - a.y) - (c.y - a.y) * (b.x - a.x);
+	}
+
+	vec3D ProjectToRaster(const vec3D &pCamera) {
+		vec2D pScreen{};
+		pScreen.x = pCamera.x / -pCamera.z;
+		pScreen.y = pCamera.y / -pCamera.z;
+
+		vec2D pNDC{};
+		pNDC.x = 2 * pScreen.x / (r - l) - (r + l) / (r - l);
+		pNDC.y = 2 * pScreen.y / (t - b) - (t + b) / (t - b);
+
+		vec3D pRaster{};
+		pRaster.x = (pNDC.x + 1) / 2 * (float)ScreenWidth();
+		pRaster.y = (1 - pNDC.y) / 2 * (float)ScreenHeight();
+		pRaster.z = -pCamera.z;
+
+		return pRaster;
+	}
+
+	void RasterTriangle(const vec3D& v0, const vec3D& v1, const vec3D& v2) 
+	{
+		float area{ edgeFunction({v0.x, v0.y}, {v1.x, v1.y}, {v2.x, v2.y}) };
+
+		if (area != 0.0f) { 
+
+			// boundary boxing
+			int xmin{ std::max(0, (int)std::floor(std::min({v0.x, v1.x, v2.x}))) };
+			int ymin{ std::max(0, (int)std::floor(std::min({v0.y, v1.y, v2.y}))) };
+			int xmax{ std::min(ScreenWidth() - 1, (int)std::ceil(std::max({v0.x, v1.x, v2.x}))) };
+			int ymax{ std::min(ScreenHeight() - 1, (int)std::ceil(std::max({v0.y, v1.y, v2.y}))) };
+
+			/*
+			FPS Benchmark on my PC hehe:
+
+			Without Boundary Boxing: 40-50 fps
+			With Boundary Boxing: 189 fps
+
+			*/
+
+			for (uint32_t y = ymin; y <= ymax; y++) {
+				for (uint32_t x = xmin; x <= xmax; x++) {
+					vec2D p = { x + 0.5f, y + 0.5f };
+					float w0{ edgeFunction({v1.x, v1.y}, {v2.x, v2.y}, p)};
+					float w1{ edgeFunction({v2.x, v2.y}, {v0.x, v0.y}, p) };
+					float w2{ edgeFunction({v0.x, v0.y}, {v1.x, v1.y}, p) };
+
+					if (w0 >= 0 && w1 >= 0 && w2 >= 0) 
+					{
+						w0 /= area;
+						w1 /= area;
+						w2 /= area;
+
+						Draw(x, y, olc::Pixel((uint8_t)(w0 * 255), (uint8_t)(w1 * 255), (uint8_t)(w2 * 255)));
+					}
+				}
+			}
+		};
+	}
+
+public:
+	olcEngine()
+	{
+		sAppName = "3D Demo";
+	}
+
+	bool OnUserCreate() override
+	{
+		zBuffer.resize(ScreenWidth() * ScreenHeight());
+		float aspect{ (float)ScreenWidth() / (float)ScreenHeight() };
+		
+		// Re-assign values
+		l = -aspect;
+		r = aspect;
+
+		return true;
+	}
+
+	bool OnUserUpdate(float fElapsedTime) override
+	{
+		//vec2D bbmin = INFINITY, bbmax = -INFINITY;
+
+		Clear(olc::BLACK);
+		zBuffer.assign(ScreenWidth() * ScreenHeight(), INFINITY);
+		vec3D a = ProjectToRaster({ 0.0f,  0.5f, -2.0f });
+		vec3D b = ProjectToRaster({ -0.5f, -0.5f, -2.0f });
+		vec3D c = ProjectToRaster({ 0.5f, -0.5f, -2.0f });
+
+		// RasterTriangle(a, b, c);
+		
+		// far triangle, drawn first
+		RasterTriangle(ProjectToRaster({ -0.3f,  0.4f, -3.0f }),
+			ProjectToRaster({ -0.8f, -0.4f, -3.0f }),
+			ProjectToRaster({ 0.2f, -0.4f, -3.0f }));
+
+		// near triangle, drawn second, overlapping
+		RasterTriangle(ProjectToRaster({ 0.3f,  0.4f, -1.5f }),
+			ProjectToRaster({ -0.2f, -0.4f, -1.5f }),
+			ProjectToRaster({ 0.8f, -0.4f, -1.5f }));
+
+		return true;
+	}
+};
+
+int main()
+{
+	olcEngine demo;
+
+	if (demo.Construct(1280, 720, 1, 1))
+	{
+		demo.Start();
+	}
+
+	return 0;
+}
